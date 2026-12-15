@@ -4,3 +4,5 @@ Release/
 # Local generated files
 .DS_Store
 *.launch
+
+.metadata/
