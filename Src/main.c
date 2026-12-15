@@ -26,14 +26,98 @@
 #define RCC_AHB1ENR  (*(volatile uint32_t *)(RCC_BASE + 0x30UL))
 
 #define GPIOA_MODER  (*(volatile uint32_t *)(GPIOA_BASE + 0x00UL))
-#define GPIOA_IDR    (*(volatile uint32_t *)(GPIOA_BASE + 0x10UL))
 #define GPIOA_BSRR      (*(volatile uint32_t *)(GPIOA_BASE + 0x18UL))
 
 #define GPIOC_MODER  (*(volatile uint32_t *)(GPIOC_BASE + 0x00UL))
 #define GPIOC_IDR    (*(volatile uint32_t *)(GPIOC_BASE + 0x10UL))
 
-#define LED_BUTTON    5U
+#define LED_PIN    5U
 #define BUTTON_PIN    13U
+
+
+// USART2 peripheral clock-enable register
+#define RCC_APB1ENR (*(volatile uint32_t *)(RCC_BASE + 0x40UL))
+
+// GPIOA alternate-function selection register
+#define GPIOA_AFRL  (*(volatile uint32_t *)(GPIOA_BASE + 0x20UL))
+
+// Starting address of USART2
+#define USART2_BASE 0x40004400UL
+
+// USART2 registers
+#define USART2_SR   (*(volatile uint32_t *)(USART2_BASE + 0x00UL))
+#define USART2_DR   (*(volatile uint32_t *)(USART2_BASE + 0x04UL))
+#define USART2_BRR  (*(volatile uint32_t *)(USART2_BASE + 0x08UL))
+#define USART2_CR1  (*(volatile uint32_t *)(USART2_BASE + 0x0CUL))
+
+// Clock and pin selection
+#define USART2_CLOCK_BIT         17U
+#define UART_TX_PIN              2U
+#define ALTERNATE_FUNCTION_MODE  2U
+#define USART2_AF_NUMBER         7U
+
+// USART2 status and control bits
+#define TXE_BIT 7U
+#define TE_BIT  3U
+#define UE_BIT  13U
+
+// USART2 input clock and requested serial speed
+#define USART2_PCLK_HZ 16000000UL
+#define BAUD_RATE      115200UL
+
+// Initialize USART2 for serial transmission
+static void uart_init(void)
+{
+	// RCC_APB1ENR: Set bit 17 to 1. Preserve all other bits.
+	RCC_APB1ENR |= (1U << USART2_CLOCK_BIT);
+
+	// Ensure the peripheral clock enable has taken effect
+	(void)RCC_APB1ENR;
+
+	// GPIOA_MODER: Clear bits 5 and 4 to 00. Preserve all other bits.
+	GPIOA_MODER &= ~(3U << (UART_TX_PIN * 2U));
+
+	// GPIOA_MODER: Set bits 5 and 4 to 10. Preserve all other bits.
+	GPIOA_MODER |= (ALTERNATE_FUNCTION_MODE << (UART_TX_PIN * 2U));
+
+	// GPIOA_AFRL: Clear bits 11 through 8 to 0000. Preserve all other bits.
+	GPIOA_AFRL &= ~(0xFU << (UART_TX_PIN * 4U));
+
+	// GPIOA_AFRL: Set bits 11 through 8 to 0111. Preserve all other bits.
+	GPIOA_AFRL |= (USART2_AF_NUMBER << (UART_TX_PIN * 4U));
+
+	// Configure the baud rate using the peripheral clock frequency
+	USART2_BRR = (USART2_PCLK_HZ + BAUD_RATE / 2U) / BAUD_RATE;
+
+	// USART2_CR1: Set bits 13 and 3 to 1. Set all other bits to 0.
+	USART2_CR1 = (1U << UE_BIT) | (1U << TE_BIT);
+}
+
+static void uart_send_char(char character)
+{
+    // USART2_SR: Check bit 7 (TXE).
+	uint8_t check = (USART2_SR >> TXE_BIT) & 1U;
+    // Keep waiting while bit 7 is 0. Do not change any bits.
+	while(!check)
+	{
+		check = (USART2_SR >> TXE_BIT) & 1U;
+	}
+
+    // USART2_DR: Write character to the register to replace previous value in DR
+	USART2_DR = (uint8_t)character;
+}
+
+static void uart_send_text(const char *text)
+{
+    // Transmit characters until the null terminator
+	while(*text != '\0')
+	{
+		uart_send_char(*text);
+		text++;
+	}
+
+
+}
 
 int main(void)
 {
@@ -44,30 +128,36 @@ int main(void)
 	(void)RCC_AHB1ENR;
 
 	// Clear PA5 mode bits 11 and 10
-	GPIOA_MODER &= ~(3U << 10);
+	GPIOA_MODER &= ~(3U << (LED_PIN * 2U));
 
 	// Set PA5 mode to 01: output
-	GPIOA_MODER |= (1U << 10);
+	GPIOA_MODER |= (1U << (LED_PIN * 2U));
 
 	// Clear PC13 mode bits 27 and 26: input mode (00)
-	GPIOC_MODER &= ~(3U << 26);
+	GPIOC_MODER &= ~(3U << (BUTTON_PIN * 2U));
+
+	// Call uart_init() to initialize USART2.
+	uart_init();
+
+	// Transmit a startup message
+	uart_send_text("Hello\r\n");
 
 	// Continuously check the button
 	while(1)
 	{
 		// Shift PC13's input bit to position 0; keep only that bit
-		uint32_t Button_Status = (GPIOC_IDR >> 13) & 1U;
+		uint32_t Button_Status = (GPIOC_IDR >> BUTTON_PIN) & 1U;
 
 		// Pressing B1 makes PC13 LOW (0) = ON
 		if(Button_Status == 0)
 		{
 			// turn on
-			GPIOA_BSRR = (1U << 5);
+			GPIOA_BSRR = (1U << LED_PIN);
 		}
 		else
 		{
 			// turn off
-			GPIOA_BSRR = (1U << 5 +16);
+			GPIOA_BSRR = (1U << (LED_PIN + 16U));
 		}
 
 	}
